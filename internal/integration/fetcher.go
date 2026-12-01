@@ -128,8 +128,9 @@ var errRedirectRefused = errors.New("refusing to follow redirect to a different 
 // sameHostRedirectPolicy refuses redirects that leave the original endpoint. The bearer round tripper
 // attaches the token to every hop, re-adding the Authorization header that net/http strips on
 // cross-host redirects, so following one would send the token to an arbitrary host.
-// Hostnames are compared case-insensitively and ignoring a trailing dot, implicit and explicit default
-// ports are equivalent, and an upgrade from http to https on the same host is allowed.
+// Hostnames are compared case-insensitively, implicit and explicit default ports are equivalent, and an
+// upgrade from http to https on the same host and port, or from the default http port to the default
+// https port, is allowed.
 func sameHostRedirectPolicy(req *http.Request, via []*http.Request) error {
 	if len(via) >= maxRedirects {
 		return fmt.Errorf("stopped after %d redirects", maxRedirects)
@@ -150,14 +151,16 @@ func sameEndpoint(orig, dest *url.URL) bool {
 	case orig.Scheme == dest.Scheme:
 		return origPort == destPort
 	case orig.Scheme == "http" && dest.Scheme == "https":
-		return destPort == origPort || destPort == "443"
+		return destPort == origPort || (origPort == "80" && destPort == "443")
 	default:
 		return false
 	}
 }
 
+// canonicalHostname keeps a trailing dot: an absolute name skips the DNS search path, so it can resolve to a
+// different host than the same name without it.
 func canonicalHostname(u *url.URL) string {
-	return strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	return strings.ToLower(u.Hostname())
 }
 
 func effectivePort(u *url.URL) string {
@@ -176,16 +179,17 @@ func effectivePort(u *url.URL) string {
 // maxRedirects matches the default limit applied by net/http.
 const maxRedirects = 10
 
-// redactedRedirectClient hides the redirect target in errors from refused redirects. net/http reports
-// the raw Location header, which could carry a secret in its query string, and fetch errors are logged.
+// redactedRedirectClient hides redirect targets in errors. When a redirect fails, net/http reports the
+// raw Location header or the redirected URL, which could carry a secret in its query string, and fetch
+// errors are logged. Errors for the originally requested URL are left as they are.
 type redactedRedirectClient struct {
-	*http.Client
+	client *http.Client
 }
 
 func (c redactedRedirectClient) Do(req *http.Request) (*http.Response, error) {
-	resp, err := c.Client.Do(req)
+	resp, err := c.client.Do(req)
 	var urlErr *url.Error
-	if errors.Is(err, errRedirectRefused) && errors.As(err, &urlErr) {
+	if errors.As(err, &urlErr) && urlErr.URL != req.URL.String() {
 		urlErr.URL = "[redacted]"
 	}
 	return resp, err
