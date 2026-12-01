@@ -7,9 +7,11 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/ioutil"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -119,23 +121,75 @@ func cloneRequest(r *http.Request) *http.Request {
 	return r2
 }
 
-// sameHostRedirectPolicy refuses redirects that leave the original scheme and host. The bearer
-// round tripper attaches the token to every hop, re-adding the Authorization header that net/http
-// strips on cross-host redirects, so following one would send the token to an arbitrary host.
+// errRedirectRefused is returned by sameHostRedirectPolicy when a redirect would send the bearer token
+// to a different endpoint.
+var errRedirectRefused = errors.New("refusing to follow redirect to a different endpoint on an authenticated request")
+
+// sameHostRedirectPolicy refuses redirects that leave the original endpoint. The bearer round tripper
+// attaches the token to every hop, re-adding the Authorization header that net/http strips on
+// cross-host redirects, so following one would send the token to an arbitrary host.
+// Hostnames are compared case-insensitively and ignoring a trailing dot, implicit and explicit default
+// ports are equivalent, and an upgrade from http to https on the same host is allowed.
 func sameHostRedirectPolicy(req *http.Request, via []*http.Request) error {
 	if len(via) >= maxRedirects {
 		return fmt.Errorf("stopped after %d redirects", maxRedirects)
 	}
-	orig := via[0].URL
-	if req.URL.Scheme != orig.Scheme || req.URL.Host != orig.Host {
-		return fmt.Errorf("refusing to follow redirect from %s://%s to %s://%s on an authenticated request",
-			orig.Scheme, orig.Host, req.URL.Scheme, req.URL.Host)
+	orig, dest := via[0].URL, req.URL
+	if !sameEndpoint(orig, dest) {
+		return fmt.Errorf("%w: from %s://%s to %s://%s", errRedirectRefused, orig.Scheme, orig.Host, dest.Scheme, dest.Host)
 	}
 	return nil
 }
 
+func sameEndpoint(orig, dest *url.URL) bool {
+	if canonicalHostname(orig) != canonicalHostname(dest) {
+		return false
+	}
+	origPort, destPort := effectivePort(orig), effectivePort(dest)
+	switch {
+	case orig.Scheme == dest.Scheme:
+		return origPort == destPort
+	case orig.Scheme == "http" && dest.Scheme == "https":
+		return destPort == origPort || destPort == "443"
+	default:
+		return false
+	}
+}
+
+func canonicalHostname(u *url.URL) string {
+	return strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+}
+
+func effectivePort(u *url.URL) string {
+	if port := u.Port(); port != "" {
+		return port
+	}
+	switch u.Scheme {
+	case "http":
+		return "80"
+	case "https":
+		return "443"
+	}
+	return ""
+}
+
 // maxRedirects matches the default limit applied by net/http.
 const maxRedirects = 10
+
+// redactedRedirectClient hides the redirect target in errors from refused redirects. net/http reports
+// the raw Location header, which could carry a secret in its query string, and fetch errors are logged.
+type redactedRedirectClient struct {
+	*http.Client
+}
+
+func (c redactedRedirectClient) Do(req *http.Request) (*http.Response, error) {
+	resp, err := c.Client.Do(req)
+	var urlErr *url.Error
+	if errors.Is(err, errRedirectRefused) && errors.As(err, &urlErr) {
+		urlErr.URL = "[redacted]"
+	}
+	return resp, err
+}
 
 // NewFetcher returns the default Fetcher implementation
 func NewFetcher(fetchDuration time.Duration, fetchTimeout time.Duration, acceptHeader string, workerThreads int, BearerTokenFile string, CaFile string, InsecureSkipVerify bool, queueLength int) Fetcher {
@@ -147,11 +201,11 @@ func NewFetcher(fetchDuration time.Duration, fetchTimeout time.Duration, acceptH
 
 	// Some endpoints, namely kubelet/cadvisor, will also require an authenticated requests.
 	bearerTokenRoundTripper := NewBearerAuthFileRoundTripper(BearerTokenFile, roundTripper)
-	bearerTokenClient := &http.Client{
+	bearerTokenClient := redactedRedirectClient{&http.Client{
 		Transport:     bearerTokenRoundTripper,
 		Timeout:       fetchTimeout,
 		CheckRedirect: sameHostRedirectPolicy,
-	}
+	}}
 
 	return &prometheusFetcher{
 		workerThreads: workerThreads,

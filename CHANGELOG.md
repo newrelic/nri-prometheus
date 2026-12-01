@@ -11,6 +11,7 @@ Unreleased section should follow [Release Toolkit](https://github.com/newrelic/r
 
 ### security
 - Do not follow redirects to a different host on scrapes authenticated with the bearer token
+- Targets scraped with the bearer token that redirect to a different host or port now fail to scrape; configure them with the final URL instead
 
 ## v2.31.3 - 2026-11-24
 

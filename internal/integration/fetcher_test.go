@@ -647,7 +647,7 @@ func TestBearerClient_RedirectPolicy(t *testing.T) {
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/cross-host":
-			http.Redirect(w, r, attacker.URL+"/stolen", http.StatusFound)
+			http.Redirect(w, r, attacker.URL+"/stolen?sig=query-secret", http.StatusFound)
 		case "/same-host":
 			http.Redirect(w, r, "/metrics", http.StatusFound)
 		case "/metrics":
@@ -657,18 +657,54 @@ func TestBearerClient_RedirectPolicy(t *testing.T) {
 	defer target.Close()
 
 	fetcher := NewFetcher(fetchDuration, fetchTimeout, "", workerThreads, tokenFile, "", true, queueLength)
-	client := fetcher.(*prometheusFetcher).bearerClient.(*http.Client)
+	client := fetcher.(*prometheusFetcher).bearerClient
+
+	get := func(rawURL string) (*http.Response, error) {
+		req, err := http.NewRequest(http.MethodGet, rawURL, nil)
+		require.NoError(t, err)
+		return client.Do(req)
+	}
 
 	t.Run("cross-host redirect is not followed", func(t *testing.T) {
-		_, err := client.Get(target.URL + "/cross-host")
-		require.Error(t, err)
+		_, err := get(target.URL + "/cross-host")
+		require.ErrorIs(t, err, errRedirectRefused)
 		assert.Zero(t, atomic.LoadInt32(&leakedHits), "bearer token was sent to the redirect host")
+		assert.NotContains(t, err.Error(), "query-secret", "redirect location should be redacted")
 	})
 
 	t.Run("same-host redirect keeps the token", func(t *testing.T) {
-		resp, err := client.Get(target.URL + "/same-host")
+		resp, err := get(target.URL + "/same-host")
 		require.NoError(t, err)
 		require.NoError(t, resp.Body.Close())
 		assert.Equal(t, "Bearer secret-token", gotAuth)
 	})
+}
+
+func TestSameEndpoint(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		orig, dest string
+		want       bool
+	}{
+		{"https://svc.ns/metrics", "https://svc.ns/other", true},
+		{"http://svc", "http://svc:80", true},
+		{"https://svc:443", "https://svc", true},
+		{"https://Svc.NS", "https://svc.ns.", true},
+		{"http://svc", "https://svc", true},
+		{"http://svc:8080", "https://svc:8080", true},
+		{"http://svc:8080", "https://svc", true},
+		{"https://svc", "http://svc", false},
+		{"http://svc:8080", "https://svc:9443", false},
+		{"https://svc:8443", "https://svc:9443", false},
+		{"https://svc.ns", "https://svc.ns.svc.cluster.local", false},
+		{"https://example.com", "https://www.example.com", false},
+		{"https://kubernetes.default.svc", "http://192.168.26.142:19091", false},
+	} {
+		orig, err := url.Parse(tc.orig)
+		require.NoError(t, err)
+		dest, err := url.Parse(tc.dest)
+		require.NoError(t, err)
+		assert.Equal(t, tc.want, sameEndpoint(orig, dest), "%s -> %s", tc.orig, tc.dest)
+	}
 }
