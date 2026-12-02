@@ -125,12 +125,8 @@ func cloneRequest(r *http.Request) *http.Request {
 // to a different endpoint.
 var errRedirectRefused = errors.New("refusing to follow redirect to a different endpoint on an authenticated request")
 
-// sameHostRedirectPolicy refuses redirects that leave the original endpoint. The bearer round tripper
-// attaches the token to every hop, re-adding the Authorization header that net/http strips on
-// cross-host redirects, so following one would send the token to an arbitrary host.
-// Hostnames are compared case-insensitively, implicit and explicit default ports are equivalent, and an
-// upgrade from http to https on the same host and port, or from the default http port to the default
-// https port, is allowed.
+// sameHostRedirectPolicy refuses redirects that leave the original endpoint, since the bearer round
+// tripper would re-attach the token (which net/http strips on a cross-host redirect) and leak it.
 func sameHostRedirectPolicy(req *http.Request, via []*http.Request) error {
 	if len(via) >= maxRedirects {
 		return fmt.Errorf("stopped after %d redirects", maxRedirects)
@@ -157,8 +153,7 @@ func sameEndpoint(orig, dest *url.URL) bool {
 	}
 }
 
-// canonicalHostname keeps a trailing dot: an absolute name skips the DNS search path, so it can resolve to a
-// different host than the same name without it.
+// canonicalHostname keeps any trailing dot, since an absolute name resolves differently from a relative one.
 func canonicalHostname(u *url.URL) string {
 	return strings.ToLower(u.Hostname())
 }
@@ -176,12 +171,13 @@ func effectivePort(u *url.URL) string {
 	return ""
 }
 
-// maxRedirects matches the default limit applied by net/http.
-const maxRedirects = 10
+// maxRedirects caps redirect hops on authenticated scrapes. A metrics endpoint needs at most a hop or
+// two (an http to https or trailing-slash redirect), so this is well below net/http's default of 10.
+const maxRedirects = 3
 
-// redactedRedirectClient hides redirect targets in errors. When a redirect fails, net/http reports the
-// raw Location header or the redirected URL, which could carry a secret in its query string, and fetch
-// errors are logged. Errors for the originally requested URL are left as they are.
+// redactedRedirectClient hides redirect targets in errors, which fetch() logs. A redirect failure can
+// carry a secret from the redirect's query string, either in url.Error.URL or, when net/http cannot
+// parse the Location header, in the error text. Errors for the originally requested URL are left alone.
 type redactedRedirectClient struct {
 	client *http.Client
 }
@@ -189,8 +185,13 @@ type redactedRedirectClient struct {
 func (c redactedRedirectClient) Do(req *http.Request) (*http.Response, error) {
 	resp, err := c.client.Do(req)
 	var urlErr *url.Error
-	if errors.As(err, &urlErr) && urlErr.URL != req.URL.String() {
-		urlErr.URL = "[redacted]"
+	if errors.As(err, &urlErr) {
+		if urlErr.URL != req.URL.String() {
+			urlErr.URL = "[redacted]"
+		}
+		if strings.Contains(urlErr.Err.Error(), "Location header") {
+			urlErr.Err = errors.New("invalid redirect Location header")
+		}
 	}
 	return resp, err
 }

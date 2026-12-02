@@ -652,6 +652,8 @@ func TestBearerClient_RedirectPolicy(t *testing.T) {
 			http.Redirect(w, r, "/metrics", http.StatusFound)
 		case "/loop":
 			http.Redirect(w, r, "/loop?sig=loop-secret", http.StatusFound)
+		case "/bad-location":
+			http.Redirect(w, r, "/a%zz?sig=location-secret", http.StatusFound)
 		case "/metrics":
 			gotAuth = r.Header.Get("Authorization")
 		}
@@ -678,6 +680,12 @@ func TestBearerClient_RedirectPolicy(t *testing.T) {
 		_, err := get(target.URL + "/loop")
 		require.Error(t, err)
 		assert.NotContains(t, err.Error(), "loop-secret", "redirect location should be redacted")
+	})
+
+	t.Run("unparsable redirect location is redacted", func(t *testing.T) {
+		_, err := get(target.URL + "/bad-location")
+		require.Error(t, err)
+		assert.NotContains(t, err.Error(), "location-secret", "redirect location should be redacted")
 	})
 
 	t.Run("errors for the requested URL are not redacted", func(t *testing.T) {
