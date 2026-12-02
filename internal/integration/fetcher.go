@@ -7,9 +7,11 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/ioutil"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -119,6 +121,81 @@ func cloneRequest(r *http.Request) *http.Request {
 	return r2
 }
 
+// errRedirectRefused is returned by sameHostRedirectPolicy when a redirect would send the bearer token
+// to a different endpoint.
+var errRedirectRefused = errors.New("refusing to follow redirect to a different endpoint on an authenticated request")
+
+// sameHostRedirectPolicy refuses redirects that leave the original endpoint, since the bearer round
+// tripper would re-attach the token (which net/http strips on a cross-host redirect) and leak it.
+func sameHostRedirectPolicy(req *http.Request, via []*http.Request) error {
+	if len(via) >= maxRedirects {
+		return fmt.Errorf("stopped after %d redirects", maxRedirects)
+	}
+	orig, dest := via[0].URL, req.URL
+	if !sameEndpoint(orig, dest) {
+		return fmt.Errorf("%w: from %s://%s to %s://%s", errRedirectRefused, orig.Scheme, orig.Host, dest.Scheme, dest.Host)
+	}
+	return nil
+}
+
+func sameEndpoint(orig, dest *url.URL) bool {
+	if canonicalHostname(orig) != canonicalHostname(dest) {
+		return false
+	}
+	origPort, destPort := effectivePort(orig), effectivePort(dest)
+	switch {
+	case orig.Scheme == dest.Scheme:
+		return origPort == destPort
+	case orig.Scheme == "http" && dest.Scheme == "https":
+		return destPort == origPort || (origPort == "80" && destPort == "443")
+	default:
+		return false
+	}
+}
+
+// canonicalHostname keeps any trailing dot, since an absolute name resolves differently from a relative one.
+func canonicalHostname(u *url.URL) string {
+	return strings.ToLower(u.Hostname())
+}
+
+func effectivePort(u *url.URL) string {
+	if port := u.Port(); port != "" {
+		return port
+	}
+	switch u.Scheme {
+	case "http":
+		return "80"
+	case "https":
+		return "443"
+	}
+	return ""
+}
+
+// maxRedirects caps redirect hops on authenticated scrapes. A metrics endpoint needs at most a hop or
+// two (an http to https or trailing-slash redirect), so this is well below net/http's default of 10.
+const maxRedirects = 3
+
+// redactedRedirectClient hides redirect targets in errors, which fetch() logs. A redirect failure can
+// carry a secret from the redirect's query string, either in url.Error.URL or, when net/http cannot
+// parse the Location header, in the error text. Errors for the originally requested URL are left alone.
+type redactedRedirectClient struct {
+	client *http.Client
+}
+
+func (c redactedRedirectClient) Do(req *http.Request) (*http.Response, error) {
+	resp, err := c.client.Do(req)
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		if urlErr.URL != req.URL.String() {
+			urlErr.URL = "[redacted]"
+		}
+		if strings.Contains(urlErr.Err.Error(), "Location header") {
+			urlErr.Err = errors.New("invalid redirect Location header")
+		}
+	}
+	return resp, err
+}
+
 // NewFetcher returns the default Fetcher implementation
 func NewFetcher(fetchDuration time.Duration, fetchTimeout time.Duration, acceptHeader string, workerThreads int, BearerTokenFile string, CaFile string, InsecureSkipVerify bool, queueLength int) Fetcher {
 	roundTripper, _ := newRoundTripper(CaFile, InsecureSkipVerify)
@@ -129,10 +206,11 @@ func NewFetcher(fetchDuration time.Duration, fetchTimeout time.Duration, acceptH
 
 	// Some endpoints, namely kubelet/cadvisor, will also require an authenticated requests.
 	bearerTokenRoundTripper := NewBearerAuthFileRoundTripper(BearerTokenFile, roundTripper)
-	bearerTokenClient := &http.Client{
-		Transport: bearerTokenRoundTripper,
-		Timeout:   fetchTimeout,
-	}
+	bearerTokenClient := redactedRedirectClient{&http.Client{
+		Transport:     bearerTokenRoundTripper,
+		Timeout:       fetchTimeout,
+		CheckRedirect: sameHostRedirectPolicy,
+	}}
 
 	return &prometheusFetcher{
 		workerThreads: workerThreads,
