@@ -9,6 +9,9 @@ Unreleased section should follow [Release Toolkit](https://github.com/newrelic/r
 
 ## Unreleased
 
+### enhancement
+- Add `automountServiceAccountToken` and `projectedServiceAccountToken` chart values so the chart can run with `automountServiceAccountToken: false`. When enabled, a short-lived projected token, the cluster CA and the namespace are mounted in the `nri-prometheus` container.
+
 ### security
 - Do not follow redirects to a different host on scrapes authenticated with the bearer token
 - Targets scraped with the bearer token that redirect to a different host or port now fail to scrape; configure them with the final URL instead
