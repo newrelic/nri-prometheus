@@ -9,7 +9,9 @@ Unreleased section should follow [Release Toolkit](https://github.com/newrelic/r
 
 ## Unreleased
 
-### security
+## v2.31.9 - 2026-12-22
+
+### 🛡️ Security notices
 - Do not follow redirects to a different host on scrapes authenticated with the bearer token
 - Targets scraped with the bearer token that redirect to a different host or port now fail to scrape; configure them with the final URL instead
 - Updated golang.org/x/net to v0.64.0 to address CVE-2026-97044 and CVE-2026-97047, with golang.org/x/sys v0.50.0, golang.org/x/term v0.48.0 and golang.org/x/text v0.44.0
