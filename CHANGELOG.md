@@ -9,6 +9,9 @@ Unreleased section should follow [Release Toolkit](https://github.com/newrelic/r
 
 ## Unreleased
 
+### security
+- Updated github.com/go-openapi/go-yaml to v0.1.0 to address GHSA-5wfm-grr8-f66h
+
 ## v2.31.9 - 2026-12-22
 
 ### 🛡️ Security notices
