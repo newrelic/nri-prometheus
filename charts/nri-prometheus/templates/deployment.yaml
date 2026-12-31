@@ -23,6 +23,9 @@ spec:
         {{- include "newrelic.common.labels.podLabels" . | nindent 8 }}
     spec:
       serviceAccountName: {{ include "newrelic.common.serviceAccount.name" . }}
+      {{- with include "nri-prometheus.automountServiceAccountToken" . }}
+      {{ . }}
+      {{- end }}
       {{- with include "newrelic.common.securityContext.pod" . }}
       securityContext:
         {{- . | nindent 8 }}
@@ -46,6 +49,9 @@ spec:
         volumeMounts:
         - name: config-volume
           mountPath: /etc/nri-prometheus/
+        {{- if include "nri-prometheus.projectedToken.enabled" . }}
+        {{- include "nri-prometheus.projectedToken.volumeMount" . | nindent 8 }}
+        {{- end }}
         env:
           - name: "LICENSE_KEY"
             valueFrom:
@@ -77,6 +83,9 @@ spec:
         - name: config-volume
           configMap:
             name: {{ include "newrelic.common.naming.fullname" . }}
+        {{- if include "nri-prometheus.projectedToken.enabled" . }}
+        {{- include "nri-prometheus.projectedToken.volume" . | nindent 8 }}
+        {{- end }}
       {{- with include "newrelic.common.priorityClassName" . }}
       priorityClassName: {{ . }}
       {{- end }}

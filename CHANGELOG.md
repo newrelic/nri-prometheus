@@ -9,6 +9,9 @@ Unreleased section should follow [Release Toolkit](https://github.com/newrelic/r
 
 ## Unreleased
 
+### enhancement
+- Add `automountServiceAccountToken` and `projectedServiceAccountToken` chart values so the chart can run with `automountServiceAccountToken: false`. When enabled, a short-lived projected token, the cluster CA and the namespace are mounted in the `nri-prometheus` container.
+
 ### security
 - Updated github.com/go-openapi/go-yaml to v0.1.0 to address GHSA-5wfm-grr8-f66h
 

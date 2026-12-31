@@ -74,6 +74,7 @@ transformations:
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | affinity | object | `{}` | Sets pod/node affinities. Can be configured also with `global.affinity` |
+| automountServiceAccountToken | bool | Not set, the Kubernetes default (`true`) applies. | Sets `automountServiceAccountToken` on the ServiceAccount and on the pod created by the chart. When `false` the kubelet does not mount a ServiceAccount token, so nri-prometheus cannot reach the Kubernetes API unless `projectedServiceAccountToken` is enabled. |
 | cluster | string | `""` | Name of the Kubernetes cluster monitored. Can be configured also with `global.cluster` |
 | config | object | See `values.yaml` | Provides your own `config.yaml` for this integration. Ref: https://docs.newrelic.com/docs/infrastructure/prometheus-integrations/install-configure-openmetrics/configure-prometheus-openmetrics-integrations/#example-configuration-file |
 | containerSecurityContext | object | `{}` | Sets security context (at container level). Can be configured also with `global.containerSecurityContext` |
@@ -95,6 +96,10 @@ transformations:
 | podLabels | object | `{}` | Additional labels for chart pods. Can be configured also with `global.podLabels` |
 | podSecurityContext | object | `{}` | Sets security context (at pod level). Can be configured also with `global.podSecurityContext` |
 | priorityClassName | string | `""` | Sets pod's priorityClassName. Can be configured also with `global.priorityClassName` |
+| projectedServiceAccountToken | object | See `values.yaml` | Mounts a projected ServiceAccount token (plus the cluster CA and the namespace) in the `nri-prometheus` container, at the path where client-go expects it. Requires `automountServiceAccountToken: false`. |
+| projectedServiceAccountToken.audience | string | `""` | Audience of the token. Empty means the API server audience. |
+| projectedServiceAccountToken.enabled | bool | `false` | Whether to add the projected token volume. |
+| projectedServiceAccountToken.expirationSeconds | int | `3600` | Lifetime of the token in seconds. The kubelet renews it before it expires. Must be at least 600. |
 | proxy | string | `""` | Configures the integration to send all HTTP/HTTPS request through the proxy in that URL. The URL should have a standard format like `https://user:password@hostname:port`. Can be configured also with `global.proxy` |
 | rbac.create | bool | `true` | Specifies whether RBAC resources should be created |
 | resources | object | `{}` |  |

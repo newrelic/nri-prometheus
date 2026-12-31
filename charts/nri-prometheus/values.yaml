@@ -43,6 +43,24 @@ serviceAccount:
   # -- Change the name of the service account. This is honored if you disable on this cahrt the creation of the service account so you can use your own. Can be configured also with `global.serviceAccount.name`
   name:
 
+# -- (bool) Sets `automountServiceAccountToken` on the ServiceAccount and on the pod created by the chart.
+# When `false` the kubelet does not mount a ServiceAccount token, so nri-prometheus cannot reach the Kubernetes API
+# unless `projectedServiceAccountToken` is enabled.
+# @default -- Not set, the Kubernetes default (`true`) applies.
+automountServiceAccountToken:
+
+# -- Mounts a projected ServiceAccount token (plus the cluster CA and the namespace) in the `nri-prometheus` container,
+# at the path where client-go expects it.
+# Requires `automountServiceAccountToken: false`.
+# @default -- See `values.yaml`
+projectedServiceAccountToken:
+  # -- (bool) Whether to add the projected token volume.
+  enabled: false
+  # -- Lifetime of the token in seconds. The kubelet renews it before it expires. Must be at least 600.
+  expirationSeconds: 3600
+  # -- Audience of the token. Empty means the API server audience.
+  audience: ""
+
 # -- Annotations to be added to all pods created by the integration.
 podAnnotations: {}
 # -- Additional labels for chart pods. Can be configured also with `global.podLabels`
